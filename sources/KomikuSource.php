@@ -233,10 +233,19 @@ class KomikuSource implements MangaSourceInterface
             );
         }
 
-        // Gambar: domain img.komiku.org/upload5/... sangat spesifik & stabil,
-        // jadi cukup aman diambil langsung pakai regex tanpa bergantung pada DOM.
-        preg_match_all('#https://img\.komiku\.org/upload5/[^\s"\'\)<]+\.(?:webp|jpg|jpeg|png)#i', $html, $im);
-        $images = array_values(array_unique($im[0]));
+        // Gambar: Komiku pakai lazy-loading (<img data-src="...">) dan menyimpan file di
+        // CDN-nya dengan beberapa pola path yang BERVARIASI per batch upload:
+        // /upload5/{slug}/{ch}/{tanggal}/{n}.webp, /uploads2/{id}-{n}.jpg,
+        // /uploads4/{id}-{n}.jpg, dst. Host-nya juga pernah pindah
+        // (img.komiku.org -> img.mangaku.top), jadi JANGAN kunci ke satu host/pola
+        // nomor tertentu -- cukup kenali prefix /upload*/ di path CDN-nya, lalu
+        // pertahankan urutan kemunculan (= urutan halaman).
+        preg_match_all(
+            '#(?:data-src|src)=["\'](https?://[^"\']+/uploads?\d+/[^"\']+\.(?:webp|jpe?g|png))["\']#i',
+            $html,
+            $im
+        );
+        $images = array_values(array_unique($im[1]));
         if (empty($images)) {
             throw new Exception(
                 "Tidak menemukan gambar chapter di: $chapterUrl. Kemungkinan proteksi anti-bot atau " .

@@ -25,7 +25,11 @@ function getAllSources(): array
     if ($sources === null) {
         $sources = [
             'komiku' => new KomikuSource(),
-            'cosmicscans' => new CosmicScansSource(),
+            // CosmicScans DINONAKTIFKAN (Des 2026): endpoint readingPage-nya sudah
+            // mengembalikan URL gambar "trap" (semua chapter) dan gambar asli hanya
+            // bisa dimuat lewat Cloudflare Turnstile -- sync gambar dari server tidak
+            // mungkin lagi. Aktifkan lagi baris ini kalau proteksi tsb dicabut.
+            // 'cosmicscans' => new CosmicScansSource(),
             'asura' => new AsuraScansSource(),
             'shngm'  => new ShinigamiSource(), // fallback, harus di urutan TERAKHIR
         ];
@@ -36,6 +40,21 @@ function getAllSources(): array
 function getSource(string $key): ?MangaSourceInterface
 {
     return getAllSources()[$key] ?? null;
+}
+
+/**
+ * Saring daftar binding `manga_sources` supaya hanya menyisakan sumber yang
+ * statusnya AKTIF (terdaftar di getAllSources()). Binding sumber yang sedang
+ * dinonaktifkan tetap tersimpan di DB, tapi tidak akan ikut di-sync/ditampilkan
+ * -- jadi mengaktifkan sumber lagi cukup uncomment 1 baris di atas, tanpa
+ * menyentuh data.
+ */
+function filterEnabledSourceBindings(array $bindings): array
+{
+    $enabled = getAllSources();
+    return array_values(array_filter($bindings, function ($binding) use ($enabled) {
+        return isset($enabled[$binding["source"] ?? ""]);
+    }));
 }
 
 /**

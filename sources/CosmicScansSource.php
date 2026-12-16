@@ -15,6 +15,16 @@ require_once __DIR__ . "/MangaSourceInterface.php";
  *    prev_chapter_ref bisa dihitung TANPA request tambahan.
  *  - chapterNum bisa berupa string non-angka murni (mis. "160 Fix"), jadi
  *    kita ambil angka di depannya saja dgn regex.
+ *
+ * PERUBAHAN BESAR (Desember 2026) -- PROTEKSI GAMBAR:
+ *  - `chapters` di readingPage tidak lagi berisi string HTML "<img src='...'>"
+ *    melainkan URL polos, dan pada chapter yg diproteksi URL-nya adalah
+ *    ".../v1/manga/img/trap/{n}" (gambar promo, BUKAN halaman manga).
+ *  - Gambar asli hanya bisa dimuat browser yg lolos Cloudflare Turnstile:
+ *    /v1/manga/img/config (site key + protectionEnabled) -> /v1/manga/img/session
+ *    (POST turnstile_token -> kunci terenkripsi ECDH) -> /v1/manga/img/r/{token}.
+ *    Jadi sync gambar dari server TIDAK mungkin lagi; adapter ini mendeteksinya
+ *    dan memberi pesan jelas supaya manga bisa dialihkan ke sumber lain.
  */
 class CosmicScansSource implements MangaSourceInterface
 {
@@ -73,6 +83,32 @@ class CosmicScansSource implements MangaSourceInterface
         return null;
     }
 
+    /** URL placeholder ".../v1/manga/img/trap/{n}" = gambar promo, bukan halaman chapter asli. */
+    private function isTrapImageUrl(string $url): bool
+    {
+        return stripos($url, "/v1/manga/img/trap/") !== false;
+    }
+
+    /** Cek endpoint config: apakah proteksi Turnstile sedang aktif? (dipakai hanya saat gambar kosong) */
+    private function isImageProtectionEnabled(): bool
+    {
+        try {
+            $config = $this->apiGet(self::API_BASE . "/manga/img/config");
+            return ($config["protectionEnabled"] ?? false) === true;
+        } catch (Exception $e) {
+            return false; // gagal cek config -> jangan menebak, pakai pesan error generik
+        }
+    }
+
+    private function protectedImagesException(string $chapterRef): Exception
+    {
+        return new Exception(
+            "CosmicScans mengaktifkan proteksi gambar (Cloudflare Turnstile) untuk chapter $chapterRef. " .
+            "Gambar asli hanya bisa dimuat browser yang lolos verifikasi, jadi sync gambar dari server tidak bisa dilakukan. " .
+            "Gunakan sumber lain (misalnya Komiku) untuk manga ini."
+        );
+    }
+
     public function fetchMangaInfo(string $sourceRef): array
     {
         $data = $this->apiGet(self::API_BASE . "/manga/mangaDetail/" . $sourceRef);
@@ -112,11 +148,30 @@ class CosmicScansSource implements MangaSourceInterface
         }
 
         $images = [];
-        foreach (($data["chapters"] ?? []) as $imgHtml) {
-            $src = $this->extractImageSrc((string) $imgHtml);
-            if ($src) $images[] = $src;
+        $sawTrap = false;
+        foreach (($data["chapters"] ?? []) as $page) {
+            $page = (string) $page;
+            // Format lama: "<img src='URL'>". Format baru (Des 2026): URL polos.
+            $src = stripos($page, "<img") !== false
+                ? $this->extractImageSrc($page)
+                : (preg_match('#^https?://#i', $page) ? $page : null);
+            if (!$src) continue;
+
+            if ($this->isTrapImageUrl($src)) {
+                $sawTrap = true;
+                break;
+            }
+            $images[] = $src;
+        }
+        if ($sawTrap) {
+            throw $this->protectedImagesException($chapterRef);
         }
         if (empty($images)) {
+            // Kalau halaman chapter memang ada (hasPages) tapi URL gambar tak diberikan,
+            // kemungkinan besar ini efek proteksi, bukan markup yang berubah.
+            if (!empty($data["hasPages"]) && $this->isImageProtectionEnabled()) {
+                throw $this->protectedImagesException($chapterRef);
+            }
             throw new Exception("Tidak menemukan gambar chapter di readingPage: $chapterRef");
         }
 

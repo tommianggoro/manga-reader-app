@@ -30,7 +30,7 @@ CREATE TABLE `mangas` (
   `latest_chapter_number` decimal(8,2) DEFAULT 0,
   `created_at` timestamp NOT NULL DEFAULT current_timestamp(),
   `updated_at` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
-  `alternative_title` varchar(255) DEFAULT NULL,
+  `alternative_title` varchar(500) DEFAULT NULL,
   `author` varchar(255) DEFAULT NULL,
   `artist` varchar(255) DEFAULT NULL,
   `genres` varchar(500) DEFAULT NULL,
