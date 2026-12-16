@@ -50,6 +50,19 @@ function generateInternalMangaId(PDO $pdo, string $title): string
     }
 }
 
+/**
+ * Potong string agar tidak melebihi kapasitas kolom VARCHAR-nya. Sebagian sumber
+ * (mis. Shinigami) mengirim field panjang (alternative_title bisa >400 karakter),
+ * sedangkan kolom `mangas` dibatasi 255/500 karakter -> tanpa ini MySQL melempar
+ * "Data too long for column". Dihitung per KARAKTER (mb_*), sesuai cara MySQL
+ * menghitung VARCHAR di utf8mb4.
+ */
+function truncateForDb(?string $value, int $maxChars): string
+{
+    $value = (string) ($value ?? "");
+    return mb_strlen($value) > $maxChars ? mb_substr($value, 0, $maxChars) : $value;
+}
+
 function saveMangaCore(PDO $pdo, string $mangaIdInternal, array $detail): void
 {
     $stmt = $pdo->prepare("
@@ -68,16 +81,16 @@ function saveMangaCore(PDO $pdo, string $mangaIdInternal, array $detail): void
             rating = COALESCE(VALUES(rating), rating)
     ");
     $stmt->execute([
-        ":manga_id" => $mangaIdInternal,
-        ":title" => $detail["title"],
-        ":alt_title" => $detail["alternative_title"] ?? "",
-        ":description" => $detail["description"] ?? "",
-        ":cover" => $detail["cover_image_url"] ?? "",
+        ":manga_id" => truncateForDb($mangaIdInternal, 191),
+        ":title" => truncateForDb($detail["title"] ?? "", 255),
+        ":alt_title" => truncateForDb($detail["alternative_title"] ?? "", 500),
+        ":description" => truncateForDb($detail["description"] ?? "", 16000), // TEXT: aman utk utf8mb4
+        ":cover" => truncateForDb($detail["cover_image_url"] ?? "", 500),
         ":latest_ch" => (float) ($detail["latest_chapter_number"] ?? 0),
-        ":author" => $detail["author"] ?? "",
-        ":artist" => $detail["artist"] ?? "",
-        ":genres" => $detail["genres"] ?? "",
-        ":release_year" => $detail["release_year"] ?? "",
+        ":author" => truncateForDb($detail["author"] ?? "", 255),
+        ":artist" => truncateForDb($detail["artist"] ?? "", 255),
+        ":genres" => truncateForDb($detail["genres"] ?? "", 500),
+        ":release_year" => truncateForDb($detail["release_year"] ?? "", 10),
         ":rating" => $detail["rating"] ?? null,
     ]);
 }
@@ -92,12 +105,14 @@ function bindMangaSource(PDO $pdo, string $mangaIdInternal, string $source, stri
     $stmt->execute([":mid" => $mangaIdInternal, ":src" => $source, ":ref" => $sourceRef]);
 }
 
-/** Semua binding sumber utk 1 manga, mis. [['source'=>'shngm','source_ref'=>'..'], ['source'=>'komiku','source_ref'=>'..']] */
+/** Semua binding sumber AKTIF utk 1 manga, mis. [['source'=>'shngm','source_ref'=>'..'], ['source'=>'komiku','source_ref'=>'..']] */
 function getMangaSources(PDO $pdo, string $mangaIdInternal): array
 {
     $stmt = $pdo->prepare("SELECT source, source_ref FROM manga_sources WHERE manga_id = :mid");
     $stmt->execute([":mid" => $mangaIdInternal]);
-    return $stmt->fetchAll();
+    // Binding dari sumber yang sedang dinonaktifkan (mis. CosmicScans) dibiarkan
+    // tersimpan di DB tapi tidak dipakai -- lihat filterEnabledSourceBindings().
+    return filterEnabledSourceBindings($stmt->fetchAll());
 }
 
 function setPreferredSource(PDO $pdo, string $mangaIdInternal, ?string $source): void

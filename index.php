@@ -34,8 +34,10 @@ $allGenres = array_keys($allGenres);
 sort($allGenres);
 
 $sourcesByManga = [];
+$enabledSourceKeys = array_keys(getAllSources());
 $srcRows = $pdo->query("SELECT manga_id, source FROM manga_sources")->fetchAll();
 foreach ($srcRows as $row) {
+    if (!in_array($row['source'], $enabledSourceKeys, true)) continue; // sumber nonaktif tidak ditampilkan
     $sourcesByManga[$row['manga_id']][] = $row['source'];
 }
 
