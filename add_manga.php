@@ -133,7 +133,7 @@ if (empty($similar)) {
         <div class="d-flex flex-column gap-2 mb-4">
             <?php foreach ($similar as $s): ?>
                 <div class="candidate-card d-flex align-items-center gap-3" data-manga-id="<?= htmlspecialchars($s['manga_id']) ?>">
-                    <img src="<?= htmlspecialchars($s['cover_image_url']) ?>" class="candidate-cover" alt="">
+                    <img src="<?= htmlspecialchars($s['cover_image_url']) ?>" class="candidate-cover" alt="" referrerpolicy="no-referrer">
                     <div class="flex-grow-1">
                         <div class="fw-semibold"><?= htmlspecialchars($s['title']) ?></div>
                         <div class="small text-secondary">Hubungkan sumber baru ke manga ini</div>

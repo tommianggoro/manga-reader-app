@@ -100,7 +100,7 @@ requireAdmin();
         col.innerHTML = `
             <div class="result-card h-100 d-flex flex-column">
                 <div class="result-cover-wrap">
-                    <img src="${escapeHtml(item.cover_image_url || "")}" alt="${escapeHtml(item.title)}" loading="lazy" onerror="this.style.opacity=0">
+                    <img src="${escapeHtml(item.cover_image_url || "")}" alt="${escapeHtml(item.title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.opacity=0">
                 </div>
                 <div class="p-2 d-flex flex-column flex-grow-1">
                     <span class="badge text-bg-secondary source-badge align-self-start mb-1"><i class="bi bi-hdd-network me-1"></i>${escapeHtml(group.label)}</span>

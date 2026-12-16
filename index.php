@@ -544,7 +544,7 @@ $redirectAfterLogin = "index.php";
                        data-tags="<?= htmlspecialchars(implode(',', $mangaTagsByManga[$m['manga_id']] ?? [])) ?>"
                        data-favorite="<?= !empty($m['is_favorite']) ? '1' : '0' ?>">
                         <div class="img-wrapper skeleton-shimmer">
-                            <img src="<?= htmlspecialchars($m['cover_image_url']) ?>" class="card-img-top" alt="<?= htmlspecialchars($m['title']) ?>" loading="lazy" onload="this.classList.add('loaded'); this.parentElement.classList.remove('skeleton-shimmer');">
+                            <img src="<?= htmlspecialchars($m['cover_image_url']) ?>" class="card-img-top" alt="<?= htmlspecialchars($m['title']) ?>" loading="lazy" referrerpolicy="no-referrer" onload="this.classList.add('loaded'); this.parentElement.classList.remove('skeleton-shimmer');">
                             <button type="button" class="btn position-absolute top-0 end-0 m-2 rounded-circle fav-star <?= !empty($m['is_favorite']) ? 'active' : '' ?>"
                                     data-manga-id="<?= htmlspecialchars($m['manga_id']) ?>" title="Favoritkan">
                                 <i class="bi <?= !empty($m['is_favorite']) ? 'bi-star-fill' : 'bi-star' ?>"></i>
@@ -587,7 +587,7 @@ $redirectAfterLogin = "index.php";
                        data-tags="<?= htmlspecialchars(implode(',', $mangaTagsByManga[$m['manga_id']] ?? [])) ?>"
                        data-favorite="<?= !empty($m['is_favorite']) ? '1' : '0' ?>">
                         <div class="list-img-wrap rounded me-3 skeleton-shimmer">
-                            <img src="<?= htmlspecialchars($m['cover_image_url']) ?>" alt="<?= htmlspecialchars($m['title']) ?>" loading="lazy" onload="this.classList.add('loaded'); this.parentElement.classList.remove('skeleton-shimmer');">
+                            <img src="<?= htmlspecialchars($m['cover_image_url']) ?>" alt="<?= htmlspecialchars($m['title']) ?>" loading="lazy" referrerpolicy="no-referrer" onload="this.classList.add('loaded'); this.parentElement.classList.remove('skeleton-shimmer');">
                         </div>
                         <div class="flex-grow-1 min-w-0 me-2">
                             <div class="d-flex align-items-center gap-2 mb-1">

@@ -404,7 +404,7 @@ function formatTanggalIndo($datetime) {
             <?php foreach ($topManga as $i => $m): ?>
                 <a href="manga.php?manga_id=<?= urlencode($m['manga_id']) ?>" class="text-decoration-none color-inherit manga-stat-item d-flex align-items-center" style="margin: 0.5rem; border-radius: 10px;">
                     <span class="badge text-bg-primary fw-normal" style="font-size: 1rem; min-width: 2.5rem;">#<?= $i + 1 ?></span>
-                    <img src="<?= htmlspecialchars($m['cover_image_url']) ?>" class="manga-stat-cover" alt="" loading="lazy">
+                    <img src="<?= htmlspecialchars($m['cover_image_url']) ?>" class="manga-stat-cover" alt="" loading="lazy" referrerpolicy="no-referrer">
                     <div class="flex-grow-1 min-w-0">
                         <div class="fw-semibold text-truncate"><?= htmlspecialchars($m['title']) ?></div>
                         <div class="small text-secondary"><?= number_format($m['chapters_read']) ?> chapter dibaca</div>
@@ -427,7 +427,7 @@ function formatTanggalIndo($datetime) {
                 $progress = $m['latest_chapter_number'] > 0 ? round(($m['last_read_chapter_number'] / $m['latest_chapter_number']) * 100) : 0;
             ?>
                 <a href="reader.php?chapter_id=<?= urlencode($m['last_read_chapter_id'] ?? '') ?>" class="text-decoration-none color-inherit manga-stat-item d-flex align-items-center" style="margin: 0.5rem; border-radius: 10px;">
-                    <img src="<?= htmlspecialchars($m['cover_image_url']) ?>" class="manga-stat-cover" alt="" loading="lazy">
+                    <img src="<?= htmlspecialchars($m['cover_image_url']) ?>" class="manga-stat-cover" alt="" loading="lazy" referrerpolicy="no-referrer">
                     <div class="flex-grow-1 min-w-0">
                         <div class="fw-semibold text-truncate"><?= htmlspecialchars($m['title']) ?></div>
                         <div class="d-flex align-items-center gap-2 mt-1">

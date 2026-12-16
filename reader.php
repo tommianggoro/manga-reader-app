@@ -328,6 +328,7 @@ $allChapters = $stmt->fetchAll();
                 <img src="<?= htmlspecialchars($chapter['base_url'] . $chapter['image_path'] . $img['filename']) ?>"
                      alt="Halaman <?= (int) $img['page_number'] ?>"
                      loading="lazy"
+                     referrerpolicy="no-referrer"
                      onload="this.classList.add('loaded'); this.parentElement.classList.remove('skeleton-shimmer'); this.parentElement.style.minHeight = 'auto';"
                      onerror="handleImageError(this, <?= (int) $img['page_number'] ?>, <?= json_encode($chapter['base_url'] . $chapter['image_path'] . $img['filename']) ?>)">
             </div>
