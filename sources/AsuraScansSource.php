@@ -2,16 +2,17 @@
 require_once __DIR__ . "/MangaSourceInterface.php";
 
 /**
- * Adapter AsuraScans (asurascans.com). Sama seperti Komiku, TIDAK ADA API resmi
- * -- semua data didapat lewat scraping HTML halaman publik. Parser ditulis
- * seminimal mungkin bergantung pada nama class CSS (situs pakai Astro, class
- * bisa berubah kapan saja tanpa pemberitahuan), lebih mengandalkan pola URL
- * & domain CDN gambar yang stabil.
+ * Adapter AsuraScans (asurascans.com). Data manga/chapter diambil lewat API JSON
+ * milik frontend mereka (api.asurascans.com/api) -- scraping HTML sudah TIDAK
+ * dipakai lagi utk manga/chapter karena halaman publik kini me-redirect ke URL
+ * bersuffix build acak (`/comics/{slug}-a2cee785`) dan menolak request tanpa
+ * header browser wajar. API-nya jauh lebih stabil: field terstruktur, satu
+ * request chapter berisi pages + prev/next sekaligus.
+ * `getTrending()` masih parsing HTML beranda (belum ada padanan API yg jelas).
  *
  * Kunci penting AsuraScans dibanding sumber lain:
- *  - URL chapter SANGAT PREDIKTIF: https://asurascans.com/comics/{slug}/chapter/{N}
- *    (N bisa desimal, mis. "12.5"). Karena itu, `source_ref` = slug manga --
- *    tidak perlu cari URL chapter lewat regex, cukup rakit langsung.
+ *  - `source_ref` = SLUG BERSIH manga (tanpa suffix build). `detect()` membuang
+ *    suffix itu otomatis kalau user menempel URL publik.
  *  - PENTING soal `chapter_ref` (dipakai sbg `source_chapter_ref`): sync_functions.php
  *    men-dedup/resume cache (`chapter_sync_cursor`) HANYA berdasarkan (source,
  *    source_chapter_ref) -- TANPA manga_id. Kalau chapter_ref cuma angka polos
@@ -19,26 +20,26 @@ require_once __DIR__ . "/MangaSourceInterface.php";
  *    di kunci yang sama (chapter kedua gagal disimpan / kena skip keliru).
  *    Karena itu chapter_ref di sini SELALU berformat "{slug}/{nomor}", supaya unik
  *    global per sumber, bukan cuma nomor mentah.
- *  - Navigasi "jalan mundur" (prev_source_chapter_ref) TIDAK diambil dari teks
- *    "Prev" (rawan gagal kalau ada ikon/elemen lain di dalam link), melainkan
- *    dgn mengumpulkan semua link chapter di halaman lalu ambil nomor terbesar
- *    yang masih lebih kecil dari chapter saat ini. Di chapter PERTAMA otomatis
- *    tidak ada kandidat lebih kecil -> null -> penanda alami chain selesai.
- *  - Gambar chapter ada di domain cdn.asurascans.com/asura-images/chapters/...
- *    -- cukup stabil utk diambil langsung pakai regex tanpa bergantung pada DOM.
+ *  - Navigasi "jalan mundur" (prev_source_chapter_ref) diambil dari field
+ *    `data.prev_chapter.number` di response API chapter (null di chapter pertama
+ *    -> penanda alami chain selesai), bukan ditebak dari markup.
+ *  - Gambar chapter ada di `data.chapter.pages[].url` (domain
+ *    cdn.asurascans.com/asura-images/chapters/...).
  *
- * CATATAN: parser ini ditulis & diverifikasi manual terhadap 1 contoh manga
- * (halaman detail + 2 halaman chapter) per Agustus 2026, TAPI belum diuji
- * end-to-end di server produksi. Titik yang paling mungkin perlu disesuaikan
- * kalau struktur situs berubah sudah diberi komentar "SESUAIKAN".
+ * CATATAN: API ini bukan API publik bergaransi -- dipakai apa adanya oleh
+ * frontend mereka, jadi bentuk respons bisa berubah kapan saja. Field yang
+ * dipakai diberi fallback supaya tidak langsung meledak kalau sedikit berubah.
  */
 class AsuraScansSource implements MangaSourceInterface
 {
     private const BASE = "https://asurascans.com";
+    // API JSON resmi yang dipakai frontend Asura (lebih stabil drpd scraping HTML;
+    // halaman /comics/{slug} sekarang me-redirect ke URL bersuffix build acak).
+    private const API_BASE = "https://api.asurascans.com/api";
 
     public function getKey(): string { return "asura"; }
     public function getLabel(): string { return "AsuraScans"; }
-    public function getRateLimitDelayMs(): int { return 500; } // HTML scraping, be polite
+    public function getRateLimitDelayMs(): int { return 500; } // tetap sopan, walau API JSON stabil
 
     public function detect(string $input): ?string
     {
@@ -46,9 +47,46 @@ class AsuraScansSource implements MangaSourceInterface
         // Terima URL manga detail ATAU URL chapter, ambil slug-nya saja:
         // https://asurascans.com/comics/{slug}/  atau  .../comics/{slug}/chapter/{n}
         if (preg_match('#^https?://(?:www\.)?asurascans\.com/comics/([a-z0-9\-]+)(?:/.*)?$#i', $input, $m)) {
-            return $m[1];
+            $slug = $this->stripBuildSuffix($m[1]);
+            return $slug !== "" ? $slug : null;
         }
         return null;
+    }
+
+    /**
+     * URL/slug publik Asura menyertakan hash build di akhir, mis.
+     * "solo-swordmaster-a2cee785". API hanya mengenal slug bersihnya.
+     */
+    private function stripBuildSuffix(string $slug): string
+    {
+        return (string) preg_replace('/-[0-9a-f]{6,10}$/i', '', $slug);
+    }
+
+    /** GET JSON dari API AsuraScans. */
+    private function apiGet(string $path): array
+    {
+        $url = self::API_BASE . $path;
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 25);
+        curl_setopt($ch, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
+        curl_setopt($ch, CURLOPT_HTTPHEADER, [
+            "Accept: application/json",
+            "Referer: https://asurascans.com/",
+        ]);
+        $response = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($httpCode !== 200 || !$response) {
+            throw new Exception("Gagal memanggil API AsuraScans: $url (HTTP $httpCode)");
+        }
+        $data = json_decode($response, true);
+        if (!is_array($data)) {
+            throw new Exception("Response API AsuraScans tidak valid: $url");
+        }
+        return $data;
     }
 
     private function httpGet(string $url): string
@@ -58,7 +96,13 @@ class AsuraScansSource implements MangaSourceInterface
         curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
         curl_setopt($ch, CURLOPT_TIMEOUT, 25);
         curl_setopt($ch, CURLOPT_USERAGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36");
-        curl_setopt($ch, CURLOPT_HTTPHEADER, ["Accept-Language: id-ID,id;q=0.9,en;q=0.8"]);
+        // Cloudflare AsuraScans menolak (403) request tanpa Accept/Referer yg wajar --
+        // ini header standar browser, bukan trik bypass challenge.
+        curl_setopt($ch, CURLOPT_HTTPHEADER, [
+            "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language: id-ID,id;q=0.9,en;q=0.8",
+            "Referer: https://asurascans.com/",
+        ]);
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
@@ -91,90 +135,71 @@ class AsuraScansSource implements MangaSourceInterface
         }
     }
 
-    private function extractMeta(string $html, string $property): ?string
-    {
-        // SESUAIKAN kalau format meta tag AsuraScans berubah (og:title, og:description, og:image)
-        if (preg_match('#<meta[^>]+property=["\']' . preg_quote($property, '#') . '["\'][^>]+content=["\']([^"\']*)["\']#i', $html, $m)) {
-            return html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5);
-        }
-        return null;
-    }
-
     public function fetchMangaInfo(string $sourceRef): array
     {
-        $url = self::BASE . "/comics/" . $sourceRef;
-        $html = $this->httpGet($url);
-        $this->assertLooksLikeRealPage($html, $url);
-
-        $ogTitle = $this->extractMeta($html, "og:title") ?? "";
-        // SESUAIKAN: og:title formatnya "{Judul} | Asura Scans"
-        $title = trim(preg_replace('/\s*\|\s*Asura Scans\s*$/i', '', $ogTitle)) ?: $sourceRef;
-
-        $description = $this->extractMeta($html, "og:description") ?? "";
-
-        $cover = $this->extractMeta($html, "og:image") ?? "";
-        $cover = preg_replace('/\?.*$/', '', $cover); // buang query string cache-busting kalau ada
-
-        // Author & Artist: link ke halaman browse dgn parameter author=/artist=
-        $author = "";
-        if (preg_match('#<a[^>]+href=["\'][^"\']*browse\?author=[^"\']*["\'][^>]*>(.*?)</a>#is', $html, $am)) {
-            $author = trim(html_entity_decode(strip_tags($am[1]), ENT_QUOTES | ENT_HTML5));
+        $seriesData = $this->apiGet("/series/" . rawurlencode($sourceRef));
+        // Bentuk respons API TIDAK konsisten: sebagian seri mengembalikan
+        // {"series":{...}, "linked_novel":..., ...} di level atas, sebagian lagi
+        // dibungkus {"data":{"series":{...}, ...}} (mis. "the-former-pastor-s-otherworldly-life").
+        // Terima dua-duanya.
+        $series = null;
+        if (isset($seriesData["series"]) && is_array($seriesData["series"])) {
+            $series = $seriesData["series"];
+        } elseif (isset($seriesData["data"]["series"]) && is_array($seriesData["data"]["series"])) {
+            $series = $seriesData["data"]["series"];
         }
-        $artist = "";
-        if (preg_match('#<a[^>]+href=["\'][^"\']*browse\?artist=[^"\']*["\'][^>]*>(.*?)</a>#is', $html, $rm)) {
-            $artist = trim(html_entity_decode(strip_tags($rm[1]), ENT_QUOTES | ENT_HTML5));
+        if (!is_array($series)) {
+            throw new Exception("Manga AsuraScans '$sourceRef' tidak ditemukan.");
         }
 
-        // Genre: semua link browse?genres=...
-        preg_match_all('#<a[^>]+href=["\'][^"\']*browse\?genres=[^"\']*["\'][^>]*>(.*?)</a>#is', $html, $gm);
-        $genreNames = array_map(fn($g) => trim(html_entity_decode(strip_tags($g), ENT_QUOTES | ENT_HTML5)), $gm[1] ?? []);
-        $genres = implode(", ", array_filter($genreNames));
-
-        // Rating: angka desimal (mis "9.0") yang muncul tepat sebelum label "Rating".
-        // SESUAIKAN kalau markup berubah -- fallback: null (tidak fatal).
-        $rating = null;
-        if (preg_match('#([\d]+(?:\.\d+)?)\s*(?:</[a-z]+>\s*)*(?:<[^>]+>\s*)*Rating#is', $html, $rgm)) {
-            $rating = (float) $rgm[1];
+        // Daftar chapter terbaru->terlama; ambil nomor TERBESAR (jangan asumsikan urutan).
+        $chaptersData = $this->apiGet("/series/" . rawurlencode($sourceRef) . "/chapters");
+        $chapters = $chaptersData["data"] ?? [];
+        // Jaga-jaga kalau bentuknya ikut dibungkus {"data":{"chapters":[...]}}.
+        if (is_array($chapters) && isset($chapters["chapters"]) && is_array($chapters["chapters"])) {
+            $chapters = $chapters["chapters"];
+        }
+        if (!is_array($chapters) || empty($chapters)) {
+            throw new Exception("Manga AsuraScans '$sourceRef' tidak punya chapter apapun.");
+        }
+        $latest = null;
+        foreach ($chapters as $ch) {
+            if (!isset($ch["number"])) continue;
+            if ($latest === null || (float) $ch["number"] > (float) $latest["number"]) $latest = $ch;
+        }
+        if ($latest === null) {
+            throw new Exception("Tidak menemukan nomor chapter di daftar chapter AsuraScans: $sourceRef");
         }
 
-        // Chapter TERBARU: scan semua link "/comics/{slug}/chapter/{n}", ambil nomor terbesar.
-        $latestNumber = 0.0;
-        $latestNumStr = null;
-        $pattern = '#/comics/' . preg_quote($sourceRef, '#') . '/chapter/([\d.]+)#i';
-        if (preg_match_all($pattern, $html, $cm)) {
-            foreach ($cm[1] as $numStr) {
-                $num = (float) $numStr;
-                if ($num > $latestNumber) {
-                    $latestNumber = $num;
-                    $latestNumStr = $numStr;
-                }
-            }
+        // alternative_titles berupa string gabungan ("•"), alt_titles berupa array.
+        $altTitle = trim((string) ($series["alternative_titles"] ?? ""));
+        if ($altTitle === "" && !empty($series["alt_titles"]) && is_array($series["alt_titles"])) {
+            $altTitle = implode(" | ", $series["alt_titles"]);
         }
 
-        if (!$latestNumStr) {
-            throw new Exception(
-                "Tidak menemukan link chapter apapun di halaman manga AsuraScans: $url. " .
-                "Kemungkinan struktur halaman berubah. Cuplikan awal respons: \"" .
-                $this->diagnosticSnippet($html) . "\""
-            );
+        $description = strip_tags(html_entity_decode((string) ($series["description"] ?? ""), ENT_QUOTES | ENT_HTML5));
+        $description = trim(preg_replace('/\s+/', ' ', $description));
+
+        $genreNames = [];
+        foreach (($series["genres"] ?? []) as $g) {
+            if (!empty($g["name"])) $genreNames[] = $g["name"];
         }
 
-        // latest_chapter_ref diberi PREFIX slug ("{slug}/{nomor}") -- lihat catatan di
-        // komentar class ttg kenapa nomor mentah saja tidak aman dipakai sbg source_chapter_ref.
-        $latestRef = $sourceRef . "/" . $latestNumStr;
+        $latestNumber = (float) $latest["number"];
 
         return [
-            "title" => $title,
-            "alternative_title" => "", // AsuraScans tidak menampilkan judul alternatif terpisah di halaman
+            "title" => (string) ($series["title"] ?? $sourceRef),
+            "alternative_title" => $altTitle,
             "description" => $description,
-            "cover_image_url" => $cover,
+            "cover_image_url" => (string) ($series["cover"] ?? ""),
             "latest_chapter_number" => $latestNumber,
-            "author" => $author,
-            "artist" => $artist,
-            "genres" => $genres,
-            "release_year" => "", // tidak ditampilkan eksplisit di halaman manga
-            "rating" => $rating,
-            "latest_chapter_ref" => $latestRef,
+            "author" => (string) ($series["author"] ?? ""),
+            "artist" => (string) ($series["artist"] ?? ""),
+            "genres" => implode(", ", $genreNames),
+            "release_year" => (string) ($series["release_year"] ?? ""),
+            "rating" => is_numeric($series["rating"] ?? null) ? round((float) $series["rating"], 1) : null,
+            // Format ref tetap "{slug}/{nomor}" (lihat catatan di komentar class).
+            "latest_chapter_ref" => $sourceRef . "/" . $latest["number"],
         ];
     }
 
@@ -196,62 +221,38 @@ class AsuraScansSource implements MangaSourceInterface
             throw new Exception("chapter_ref tidak valid: $chapterRef");
         }
 
-        // URL chapter prediktif -- tidak perlu cari href, cukup rakit langsung dari nomor.
-        $chapterUrl = self::BASE . "/comics/" . $sourceRef . "/chapter/" . $numStr;
-        $html = $this->httpGet($chapterUrl);
-        $this->assertLooksLikeRealPage($html, $chapterUrl);
-
-        // Judul chapter (opsional): AsuraScans umumnya tidak punya subjudul selain "Chapter N",
-        // jadi default kosong kecuali <title> menyertakan teks tambahan setelah nomor.
-        $chapterTitle = "";
-        if (preg_match('#<title>(.*?)</title>#is', $html, $ttm)) {
-            $titleText = trim(html_entity_decode(strip_tags($ttm[1]), ENT_QUOTES | ENT_HTML5));
-            // SESUAIKAN: format <title> = "{Judul Manga} Chapter {N} - Read Online | Asura Scans"
-            if (preg_match('/Chapter\s*[\d.]+\s*:\s*(.+?)\s*-\s*Read Online/i', $titleText, $stm)) {
-                $chapterTitle = trim($stm[1]);
-            }
+        // API chapter detail: berisi pages + prev/next sekaligus, jadi tidak perlu
+        // request tambahan (dan tidak kena redirect URL bersuffix build).
+        $data = $this->apiGet("/series/" . rawurlencode($sourceRef) . "/chapters/" . rawurlencode($numStr));
+        $payload = $data["data"] ?? null;
+        $chapter = is_array($payload) ? ($payload["chapter"] ?? null) : null;
+        if (!is_array($chapter)) {
+            throw new Exception("Chapter AsuraScans tidak ditemukan: $chapterRef");
         }
 
-        // Gambar: domain cdn.asurascans.com/asura-images/chapters/... cukup spesifik & stabil.
-        // PENTING: pola non-greedy, berhenti PERSIS di ekstensi file. Halaman ini menyisipkan
-        // blob JSON tersembunyi (data prefetch Astro) yang mengulang URL gambar yang sama
-        // dgn tanda kutip di-escape sbg "&quot;" (bukan '"' literal) -- kalau regex dibuat
-        // greedy dgn exclusion-class (spt versi lama), match jadi "lolos" lewat &quot; dan
-        // terus menelan seluruh JSON di sekitarnya jadi satu "URL gambar" sepanjang ribuan
-        // karakter, yg kemudian overflow kolom chapter_images.filename (VARCHAR(255)) saat
-        // INSERT -- bikin exception & memutus chain sync mundur di tengah jalan. Query string
-        // "?v=..." (cache-buster) sengaja TIDAK diambil, tidak dibutuhkan CDN utk load gambar.
-        preg_match_all('#https://cdn\.asurascans\.com/asura-images/chapters/[^\s"\'<>]+?\.(?:webp|jpg|jpeg|png)#i', $html, $im);
-        $images = array_values(array_unique($im[0]));
+        // pages: array of {"url","width","height"} (bisa juga string URL polos).
+        $images = [];
+        foreach (($chapter["pages"] ?? []) as $page) {
+            $url = is_array($page) ? ($page["url"] ?? null) : $page;
+            if (is_string($url) && $url !== "") $images[] = $url;
+        }
         if (empty($images)) {
-            throw new Exception(
-                "Tidak menemukan gambar chapter di: $chapterUrl. Kemungkinan proteksi anti-bot atau " .
-                "domain gambar berubah. Cuplikan awal respons: \"" . $this->diagnosticSnippet($html) . "\""
-            );
+            $gate = (string) ($payload["access_gate"] ?? "");
+            if (!empty($payload["is_locked"]) || $gate !== "") {
+                throw new Exception("Chapter $chapterRef terkunci (premium/early access) di AsuraScans.");
+            }
+            throw new Exception("Tidak menemukan gambar chapter di AsuraScans: $chapterRef");
         }
 
-        // Chapter sebelumnya: TIDAK mengandalkan teks "Prev" (link itu kemungkinan berisi
-        // ikon/elemen lain di dalam <a>, jadi rawan gagal match kalau markup berubah).
-        // Sebagai gantinya, kumpulkan SEMUA link chapter yang muncul di halaman ini
-        // (praktiknya cuma tombol Prev & Next) lalu ambil nomor TERBESAR yang masih
-        // LEBIH KECIL dari chapter saat ini -- pendekatan yang sama dipakai di KomikuSource
-        // utk membedakan "sebelumnya" dari "selanjutnya". Di chapter PERTAMA, tidak akan
-        // ada kandidat yg lebih kecil, jadi hasilnya otomatis null (penanda alami chain selesai).
-        $prevRef = null;
-        $prevBestNumber = -1;
-        if (preg_match_all('#/comics/' . preg_quote($sourceRef, '#') . '/chapter/([\d.]+)#i', $html, $navm)) {
-            foreach ($navm[1] as $candidateStr) {
-                $num = (float) $candidateStr;
-                if ($num < $chapterNumber && $num > $prevBestNumber) {
-                    $prevBestNumber = $num;
-                    $prevRef = $sourceRef . "/" . $candidateStr;
-                }
-            }
-        }
+        // prev_chapter.num mis. 30 -> "{slug}/30"; null/kosong di chapter pertama.
+        $prevNumber = $payload["prev_chapter"]["number"] ?? null;
+        $prevRef = ($prevNumber !== null && $prevNumber !== "" && (float) $prevNumber > 0)
+            ? $sourceRef . "/" . $prevNumber
+            : null;
 
         return [
             "chapter_number" => $chapterNumber,
-            "chapter_title" => $chapterTitle,
+            "chapter_title" => (string) ($chapter["title"] ?? ""),
             "images" => $images,
             "prev_source_chapter_ref" => $prevRef,
         ];
@@ -259,8 +260,8 @@ class AsuraScansSource implements MangaSourceInterface
 
     public function search(string $query, int $page = 1): array
     {
-        // AsuraScans search pakai API JSON terpisah (api.asurascans.com), beda
-        // dari asurascans.com yg dipakai fetchMangaInfo()/fetchChapterStep().
+        // AsuraScans search pakai endpoint API yang sama dgn manga/chapter
+        // (api.asurascans.com/api/series?search=...).
         // CATATAN: field meta.total di response TIDAK bisa dipercaya (nilainya
         // jauh lebih kecil drpd jumlah item aktual di data[] -- kemungkinan bug
         // di API mereka atau field itu berarti lain). has_more krn itu dihitung
@@ -268,17 +269,24 @@ class AsuraScansSource implements MangaSourceInterface
         // masih ada halaman berikutnya.
         $limit = 20;
         $offset = ($page - 1) * $limit;
-        $url = "https://api.asurascans.com/api/series?search=" . urlencode($query)
+        $url = "/series?search=" . urlencode($query)
              . "&sort=latest&order=desc&limit=$limit&offset=$offset";
 
-        $raw = $this->httpGet($url);
-        $data = json_decode($raw, true);
-        if (!$data || !isset($data["data"]) || !is_array($data["data"])) {
-            throw new Exception("Response API AsuraScans search tidak valid: $url");
+        $data = $this->apiGet($url);
+        // API Asura mengembalikan {"data":null,"meta":{...}} kalau query TIDAK ADA
+        // hasilnya -- itu respons sukses (kosong), bukan respons invalid. Kontrak
+        // MangaSourceInterface: hasil kosong tidak boleh throw.
+        if (!array_key_exists("data", $data)) {
+            throw new Exception("Response API AsuraScans search tidak valid: " . self::API_BASE . $url);
+        }
+        $rows = $data["data"];
+        if ($rows === null) $rows = [];
+        if (!is_array($rows)) {
+            throw new Exception("Response API AsuraScans search tidak valid: " . self::API_BASE . $url);
         }
 
         $items = [];
-        foreach ($data["data"] as $m) {
+        foreach ($rows as $m) {
             $latestChapter = null;
             if (!empty($m["latest_chapters"][0]["number"])) {
                 $latestChapter = (float) $m["latest_chapters"][0]["number"];
@@ -316,7 +324,8 @@ class AsuraScansSource implements MangaSourceInterface
             if (count($items) >= $limit) break;
 
             if (!preg_match('#href=["\']/comics/([a-z0-9\-]+)["\']#i', $slide, $sm)) continue;
-            $slug = $sm[1];
+            $slug = $this->stripBuildSuffix($sm[1]);
+            if ($slug === "") continue;
 
             $cover = "";
             if (preg_match('#<img[^>]+src=["\'](https://cdn\.asurascans\.com/asura-images/covers/[^"\']+)["\']#i', $slide, $im)) {
