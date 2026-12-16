@@ -256,7 +256,7 @@ function formatTanggalIndo($datetime) {
     <!-- Manga Main Header Card -->
     <div class="d-flex gap-3 mb-4 flex-column flex-sm-row">
         <div class="cover-img-wrap skeleton-shimmer mx-auto mx-sm-0">
-            <img src="<?= htmlspecialchars($manga['cover_image_url']) ?>" alt="<?= htmlspecialchars($manga['title']) ?>" onload="this.classList.add('loaded'); this.parentElement.classList.remove('skeleton-shimmer');">
+            <img src="<?= htmlspecialchars($manga['cover_image_url']) ?>" alt="<?= htmlspecialchars($manga['title']) ?>" referrerpolicy="no-referrer" onload="this.classList.add('loaded'); this.parentElement.classList.remove('skeleton-shimmer');">
         </div>
         <div class="flex-grow-1 min-w-0">
             <div class="d-flex align-items-center gap-2 mb-1">
